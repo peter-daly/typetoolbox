@@ -40,3 +40,24 @@ from typetoolbox.generics import get_generic_mapping
 instance_mapping = get_generic_mapping(IntFloatPair())
 assert instance_mapping[A] is int
 ```
+
+## Type parameter defaults
+
+On Python 3.13 and later, `GenericTypeMap` resolves PEP 696 type parameter
+defaults for unspecialized classes. Defaults can refer to earlier parameters and
+are resolved recursively.
+
+```python
+class Pair[T = str, U = list[T]]:
+    pass
+
+
+mapping = GenericTypeMap(Pair)
+
+assert mapping["T"] is str
+assert mapping["U"] == list[str]
+assert mapping.is_mapping_specialized()
+```
+
+A parameter without a default remains unresolved, and an explicit specialization
+always takes precedence over its default.

@@ -20,6 +20,7 @@ TypingGenericAlias: tuple[type, ...] = tuple(
 )
 GenericDefinitionClasses = (Generic, Protocol)
 _NON_GENERIC_ORIGINS = {Union, tuple, Callable, ClassVar, types.UnionType}
+_NO_TYPEVAR_DEFAULT = getattr(typing, "NoDefault", object())
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,79 @@ class GenericTypeMap(metaclass=_GenericTypeMapMeta):
             cls._close_off_possible_type_aliases(mapping)
 
     @classmethod
+    def _resolve_typevar_defaults(
+        cls,
+        mapping: dict[TypeVar | str, object],
+    ) -> None:
+        for typevar, value in list(mapping.items()):
+            if not isinstance(typevar, TypeVar):
+                continue
+
+            has_default = getattr(typevar, "has_default", None)
+            if callable(has_default) and not has_default():
+                continue
+
+            default = getattr(typevar, "__default__", _NO_TYPEVAR_DEFAULT)
+            if default is _NO_TYPEVAR_DEFAULT:
+                continue
+
+            # A default can appear either as an unresolved self-binding or as the
+            # exact object inserted by the runtime when trailing arguments are
+            # omitted (for example, Pair[int] -> Pair[int, list[T]]).
+            if value is typevar or value is default:
+                mapping[typevar] = default
+
+        # Defaults form part of the mapping's alias graph. Resolve every value after
+        # materializing them so a default at the end of a direct or nested chain is
+        # propagated back to all parameters that reference it.
+        for typevar, value in list(mapping.items()):
+            resolving = {typevar} if isinstance(typevar, TypeVar) else set()
+            mapping[typevar] = cls._resolve_typevars_from_mapping(
+                value,
+                mapping,
+                resolving=resolving,
+            )
+
+    @classmethod
+    def _resolve_typevars_from_mapping(
+        cls,
+        tp: object,
+        mapping: dict[TypeVar | str, object],
+        *,
+        resolving: set[TypeVar],
+    ) -> object:
+        if isinstance(tp, TypeVar):
+            resolved = mapping.get(tp, tp)
+            if resolved is tp or tp in resolving:
+                return tp
+            return cls._resolve_typevars_from_mapping(
+                resolved,
+                mapping,
+                resolving={*resolving, tp},
+            )
+
+        if isinstance(tp, list):
+            return [
+                cls._resolve_typevars_from_mapping(item, mapping, resolving=resolving)
+                for item in tp
+            ]
+
+        if isinstance(tp, tuple):
+            return tuple(
+                cls._resolve_typevars_from_mapping(item, mapping, resolving=resolving)
+                for item in tp
+            )
+
+        args = getattr(tp, "__args__", None)
+        if not args:
+            return tp
+
+        resolved_args = tuple(
+            cls._resolve_typevars_from_mapping(arg, mapping, resolving=resolving) for arg in args
+        )
+        return _apply_type_args(tp, resolved_args)
+
+    @classmethod
     def _build_map(cls, type_cls: object) -> dict[TypeVar | str, object]:
         generic_definitions = cls._get_generic_definitions(type_cls)
 
@@ -216,6 +290,7 @@ class GenericTypeMap(metaclass=_GenericTypeMapMeta):
             mapping = {**mapping, **additions}
 
         cls._close_off_possible_type_aliases(mapping)
+        cls._resolve_typevar_defaults(mapping)
 
         return mapping
 

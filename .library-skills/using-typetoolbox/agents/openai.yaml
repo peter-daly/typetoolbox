@@ -1,0 +1,4 @@
+interface:
+  display_name: "Using typetoolbox"
+  short_description: "Inspect and resolve runtime Python generics"
+  default_prompt: "Use $using-typetoolbox to inspect and resolve the generic type bindings in this Python code."
